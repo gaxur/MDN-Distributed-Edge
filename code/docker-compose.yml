@@ -1,0 +1,53 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# M7 Resiliency Demo — Docker Compose
+#
+# Services:
+#   product-service  → port 8081  (the dependency that can be degraded)
+#   order-service    → port 8080  (applies all Resilience4j patterns)
+#
+# Usage:
+#   docker compose up --build        # start everything
+#   docker compose logs -f           # follow logs from both services
+#   docker compose down              # stop and clean up
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  product-service:
+    build:
+      context: ./product-service
+    container_name: product-service
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_APPLICATION_NAME: product-service
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - resiliency-demo
+
+  order-service:
+    build:
+      context: ./order-service
+    container_name: order-service
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_APPLICATION_NAME: order-service
+      # Override the product-service URL to use Docker network name
+      PRODUCT-SERVICE_BASE-URL: http://product-service:8081
+    depends_on:
+      product-service:
+        condition: service_healthy
+    networks:
+      - resiliency-demo
+
+networks:
+  resiliency-demo:
+    driver: bridge

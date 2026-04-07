@@ -1,0 +1,94 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: order-service
+
+# URL of the product-service (overridden in docker compose)
+product-service:
+  base-url: http://localhost:8081
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Resilience4j Configuration
+# Each instance name corresponds to the @Annotation(name = "productService")
+# ─────────────────────────────────────────────────────────────────────────────
+resilience4j:
+
+  # ── 1. Timeout ─────────────────────────────────────────────────────────────
+  # Cancel calls that take more than 3 seconds.
+  timelimiter:
+    instances:
+      productService:
+        timeout-duration: 3s
+        cancel-running-future: true  # interrupt the thread on timeout
+
+  # ── 2. Retry ───────────────────────────────────────────────────────────────
+  # Retry up to 3 times with exponential backoff.
+  # Only retries on generic RuntimeException (not on timeout — already handled).
+  retry:
+    instances:
+      productService:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2  # 500ms, 1000ms, 2000ms
+        retry-exceptions:
+          - java.lang.RuntimeException
+
+  # ── 3. Circuit Breaker ─────────────────────────────────────────────────────
+  # Opens after 50% failure rate in last 10 calls.
+  # Stays open for 10s, then allows 3 test calls (HALF_OPEN).
+  circuitbreaker:
+    instances:
+      productService:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        failure-rate-threshold: 50          # % of failures to open circuit
+        slow-call-rate-threshold: 80        # % of slow calls also triggers open
+        slow-call-duration-threshold: 3s    # what counts as "slow"
+        wait-duration-in-open-state: 10s    # how long to stay OPEN
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        record-exceptions:
+          - java.lang.Exception
+
+  # ── 4. Bulkhead ────────────────────────────────────────────────────────────
+  # Limit max concurrent calls to product-service to 5.
+  # Calls exceeding the limit wait 100ms before being rejected.
+  bulkhead:
+    instances:
+      productService:
+        max-concurrent-calls: 5
+        max-wait-duration: 100ms
+
+  # ── 5. Rate Limiter ────────────────────────────────────────────────────────
+  # Allow max 5 calls per second to product-service.
+  ratelimiter:
+    instances:
+      productService:
+        limit-for-period: 5           # max calls per refresh period
+        limit-refresh-period: 1s      # reset window
+        timeout-duration: 100ms       # wait time before rejecting
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Actuator — exposes circuit breaker health and metrics
+# ─────────────────────────────────────────────────────────────────────────────
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, circuitbreakers, retries
+  endpoint:
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true
+    ratelimiters:
+      enabled: true
+
+logging:
+  level:
+    com.example: DEBUG
+    io.github.resilience4j: INFO
