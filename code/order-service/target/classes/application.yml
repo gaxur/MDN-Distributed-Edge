@@ -1,0 +1,90 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: order-service
+
+# URL of the product-service (overridden in docker compose)
+product-service:
+  base-url: http://localhost:8081
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Resilience4j Configuration
+# Each instance name corresponds to the @Annotation(name = "productService")
+# ─────────────────────────────────────────────────────────────────────────────
+
+resilience4j:
+
+  # Timeout
+
+  timelimiter:
+    instances:
+      productService:
+        timeout-duration: 3s # order-service cuts off calls to product-service after 3 seconds
+        cancel-running-future: true  # interrupt the thread on timeout
+
+  # Retry
+  
+  retry:
+    # Flow: CircuitBreaker -> Retry -> HTTP call.
+    # This makes retry attempts visible before CircuitBreaker fallback handles
+    # the final exhausted error.
+    retry-aspect-order: 2 # retry runs after circuit breaker, so we see retries before the final failure
+    instances:
+      productService:
+        max-attempts: 3 # 1 initial attempt + 2 retries = 3 total attempts
+        wait-duration: 500ms # base wait time before retrying
+        enable-exponential-backoff: true # increase wait time exponentially for each retry, wait = delay_base × 2^(attempt - 1)
+        exponential-backoff-multiplier: 2  # multiplier for exponential backoff (default is 2, so wait times will be 500ms, 1s, 2s for attempts 1, 2, 3)
+        retry-exceptions:
+          - java.lang.RuntimeException
+
+  # Circuit Breaker
+  
+  circuitbreaker:
+    # CircuitBreaker wraps Retry, so one user call can retry first and only then
+    # record one final failure in the circuit breaker metrics.
+    circuit-breaker-aspect-order: 1 # circuit breaker runs before retry, so it sees the final failure after retries are exhausted
+    instances:
+      productService:
+        sliding-window-type: COUNT_BASED   # count-based window for easier testing (vs time-based)
+        sliding-window-size: 5             # number of calls to consider for failure rate calculation
+        failure-rate-threshold: 50         # % of failures to open circuit
+        slow-call-rate-threshold: 80       # % of slow calls also triggers open
+        slow-call-duration-threshold: 3s   # what counts as "slow"
+        wait-duration-in-open-state: 500ms # duration to stay open before allowing test calls in half-open state (short for testing/demo)
+        permitted-number-of-calls-in-half-open-state: 3 # number of test calls allowed in half-open state to determine if we can close the circuit again
+        automatic-transition-from-open-to-half-open-enabled: false # disable automatic transition to half-open to make it easier to observe state changes in tests
+        record-exceptions:
+          - java.lang.Exception
+
+  # Bulkhead
+   
+  bulkhead:
+    # Limits the number of concurrent calls to a service to prevent resource exhaustion and cascading failures.
+    instances:
+      productService:
+        max-concurrent-calls: 5  # maximum number of concurrent calls allowed to product-service
+        max-wait-duration: 100ms # time to wait for a slot to call product-service before rejecting with BulkheadFullException
+
+
+
+# Actuator — exposes circuit breaker health and metrics
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, circuitbreakers
+  endpoint:
+    health:
+      show-details: always
+  health:
+    circuitbreakers:
+      enabled: true
+
+logging:
+  level:
+    com.example: DEBUG
+    io.github.resilience4j: INFO

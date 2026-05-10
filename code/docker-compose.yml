@@ -1,7 +1,7 @@
 version: "3.9"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# M7 Resiliency Demo — Docker Compose
+# Resiliency — Docker Compose
 #
 # Services:
 #   product-service  → port 8081  (the dependency that can be degraded)

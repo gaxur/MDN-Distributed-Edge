@@ -13,79 +13,75 @@ product-service:
 # Resilience4j Configuration
 # Each instance name corresponds to the @Annotation(name = "productService")
 # ─────────────────────────────────────────────────────────────────────────────
+
 resilience4j:
 
-  # ── 1. Timeout ─────────────────────────────────────────────────────────────
-  # Cancel calls that take more than 3 seconds.
+  # Timeout
+
   timelimiter:
     instances:
       productService:
-        timeout-duration: 3s
+        timeout-duration: 3s # order-service cuts off calls to product-service after 3 seconds
         cancel-running-future: true  # interrupt the thread on timeout
 
-  # ── 2. Retry ───────────────────────────────────────────────────────────────
-  # Retry up to 3 times with exponential backoff.
-  # Only retries on generic RuntimeException (not on timeout — already handled).
+  # Retry
+  
   retry:
+    # Flow: CircuitBreaker -> Retry -> HTTP call.
+    # This makes retry attempts visible before CircuitBreaker fallback handles
+    # the final exhausted error.
+    retry-aspect-order: 2 # retry runs after circuit breaker, so we see retries before the final failure
     instances:
       productService:
-        max-attempts: 3
-        wait-duration: 500ms
-        enable-exponential-backoff: true
-        exponential-backoff-multiplier: 2  # 500ms, 1000ms, 2000ms
+        max-attempts: 3 # 1 initial attempt + 2 retries = 3 total attempts
+        wait-duration: 500ms # base wait time before retrying
+        enable-exponential-backoff: true # increase wait time exponentially for each retry, wait = delay_base × 2^(attempt - 1)
+        exponential-backoff-multiplier: 2  # multiplier for exponential backoff (default is 2, so wait times will be 500ms, 1s, 2s for attempts 1, 2, 3)
         retry-exceptions:
           - java.lang.RuntimeException
 
-  # ── 3. Circuit Breaker ─────────────────────────────────────────────────────
-  # Opens after 50% failure rate in last 10 calls.
-  # Stays open for 10s, then allows 3 test calls (HALF_OPEN).
+  # Circuit Breaker
+  
   circuitbreaker:
+    # CircuitBreaker wraps Retry, so one user call can retry first and only then
+    # record one final failure in the circuit breaker metrics.
+    circuit-breaker-aspect-order: 1 # circuit breaker runs before retry, so it sees the final failure after retries are exhausted
     instances:
       productService:
-        sliding-window-type: COUNT_BASED
-        sliding-window-size: 10
-        failure-rate-threshold: 50          # % of failures to open circuit
-        slow-call-rate-threshold: 80        # % of slow calls also triggers open
-        slow-call-duration-threshold: 3s    # what counts as "slow"
-        wait-duration-in-open-state: 10s    # how long to stay OPEN
-        permitted-number-of-calls-in-half-open-state: 3
-        automatic-transition-from-open-to-half-open-enabled: true
+        sliding-window-type: COUNT_BASED   # count-based window for easier testing (vs time-based)
+        sliding-window-size: 5             # number of calls to consider for failure rate calculation
+        failure-rate-threshold: 50         # % of failures to open circuit
+        slow-call-rate-threshold: 80       # % of slow calls also triggers open
+        slow-call-duration-threshold: 3s   # what counts as "slow"
+        wait-duration-in-open-state: 500ms # duration to stay open before allowing test calls in half-open state (short for testing/demo)
+        permitted-number-of-calls-in-half-open-state: 3 # number of test calls allowed in half-open state to determine if we can close the circuit again
+        automatic-transition-from-open-to-half-open-enabled: false # disable automatic transition to half-open to make it easier to observe state changes in tests
         record-exceptions:
           - java.lang.Exception
 
-  # ── 4. Bulkhead ────────────────────────────────────────────────────────────
-  # Limit max concurrent calls to product-service to 5.
-  # Calls exceeding the limit wait 100ms before being rejected.
+  # Bulkhead
+   
   bulkhead:
+    # Limits the number of concurrent calls to a service to prevent resource exhaustion and cascading failures.
     instances:
       productService:
-        max-concurrent-calls: 5
-        max-wait-duration: 100ms
+        max-concurrent-calls: 5  # maximum number of concurrent calls allowed to product-service
+        max-wait-duration: 100ms # time to wait for a slot to call product-service before rejecting with BulkheadFullException
 
-  # ── 5. Rate Limiter ────────────────────────────────────────────────────────
-  # Allow max 5 calls per second to product-service.
-  ratelimiter:
-    instances:
-      productService:
-        limit-for-period: 5           # max calls per refresh period
-        limit-refresh-period: 1s      # reset window
-        timeout-duration: 100ms       # wait time before rejecting
 
-# ─────────────────────────────────────────────────────────────────────────────
+
 # Actuator — exposes circuit breaker health and metrics
-# ─────────────────────────────────────────────────────────────────────────────
+
 management:
   endpoints:
     web:
       exposure:
-        include: health, info, metrics, circuitbreakers, retries
+        include: health, info, metrics, circuitbreakers
   endpoint:
     health:
       show-details: always
   health:
     circuitbreakers:
-      enabled: true
-    ratelimiters:
       enabled: true
 
 logging:

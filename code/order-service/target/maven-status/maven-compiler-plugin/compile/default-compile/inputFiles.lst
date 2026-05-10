@@ -1,0 +1,8 @@
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/client/ProductHttpClient.java
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/OrderServiceApplication.java
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/service/OrderService.java
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/service/ProductServiceFacade.java
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/controller/OrderController.java
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/model/Order.java
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/model/ProductDTO.java
+/home/gaxur/Escritorio/MDN-Distributed-Edge/code/order-service/src/main/java/com/example/order/config/ResilienceEventLogger.java

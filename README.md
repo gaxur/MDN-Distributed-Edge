@@ -1,240 +1,355 @@
-# M7 — Microservice Resiliency Patterns
-## Distributed Edge Programming — Hands-on Module
+# Distributed Edge Programming - Resiliency
 
-> **Based on:** [nbicocchi/learn-microservices — M7 Resiliency](https://github.com/nbicocchi/learn-microservices/tree/main/modules/resiliency)  
-> **Stack:** Java 21 · Spring Boot 3.2 · Resilience4j 2.1 · Docker Compose
+> **Stack:** Java 21, Spring Boot 3.2, Resilience4j 2.1, Docker Compose  
+> **Goal:** demonstrate client-server resilience patterns between microservices.
 
----
+This project includes two services:
 
-## Why Resiliency?
-
-In edge-cloud distributed systems, services fail. Networks partition. Dependencies slow down.
-This module teaches **client-side resilience patterns** — how a service protects itself when what it depends on misbehaves.
-
-Patterns covered:
-
-| Pattern | What it prevents |
-|---------|-----------------|
-| **Timeout** | Threads blocked forever on slow calls |
-| **Retry** | Giving up on transient failures |
-| **Circuit Breaker** | Cascading failures across services |
-| **Fallback** | Hard errors reaching the user |
-| **Bulkhead** | One slow service starving all threads |
-| **Rate Limiter** | Overloading downstream services |
-
----
-
-## Project Structure
-
+```text
+order-service   -> client service that calls product-service
+product-service -> remote dependency that can fail, be slow or respond normally
 ```
-m7-resiliency/
+
+`order-service` protects its calls to `product-service` using:
+
+| Pattern | For what it's used | Test |
+|--------|----------------|------|
+| Retry | retry transient failures | `code/scripts/test-retry.sh` |
+| CircuitBreaker | stop calling a broken service | `code/scripts/test-circuit-breaker.sh` |
+| Fallback | return a safe response | appears in all |
+| Bulkhead | limit concurrency to a dependency | `code/scripts/test-bulkhead.sh` |
+| TimeLimiter | cut off slow calls | `code/scripts/test-timeout.sh` |
+
+---
+
+## Structure
+
+```text
+.
+├── README.md
 ├── slides/
-│   └── M7-Resiliency.md          ← Full module presentation (Markdown)
-│
+│   └── M7-Resiliency.md
+│   ...
+│   
 └── code/
-    ├── docker-compose.yml         ← Orchestrates both services
-    ├── product-service/           ← The dependency (can simulate failures)
-    │   ├── Dockerfile
-    │   └── src/
-    │       └── ...
-    │           ├── ProductController.java   ← /admin/mode/{normal|slow|error}
-    │           └── ProductService.java      ← Failure simulation logic
-    │
-    ├── order-service/             ← Applies ALL Resilience4j patterns
-    │   ├── Dockerfile
-    │   └── src/
-    │       └── ...
-    │           ├── ProductServiceFacade.java  ← ★ Core: all patterns stacked
-    │           ├── ResilienceEventLogger.java ← Observable state transitions
-    │           └── application.yml            ← All Resilience4j configuration
-    │
+    ├── docker-compose.yml
+    ├── product-service/
+    │   └── src/main/java/com/example/product/
+    │       ├── controller/ProductController.java
+    │       └── service/ProductService.java
+    │       ...
+    │ 
+    ├── order-service/
+    │   └── src/main/
+    │       ├── java/com/example/order/
+    │       │   ├── service/ProductServiceFacade.java
+    │       │   └── config/ResilienceEventLogger.java
+    │       └── resources/application.yml
+    │       ...
+    │ 
     └── scripts/
-        ├── run-demo.sh            ← Full interactive demo (all scenarios)
-        ├── test-circuit-breaker.sh
         ├── test-retry.sh
+        ├── test-circuit-breaker.sh
+        ├── test-timeout.sh
         └── test-bulkhead.sh
 ```
 
 ---
 
-## Quick Start
+## Fast Start
 
-### Prerequisites
-
-- Docker Desktop (or Docker + Docker Compose)
-- `curl` and `bash` (for demo scripts)
-
-### 1. Start the services
+From the root of the repository:
 
 ```bash
-cd code/
-docker compose up --build
+docker compose -f code/docker-compose.yml up --build
 ```
 
-Wait until you see both services started:
-```
-product-service  | Started ProductServiceApplication in 2.3s
-order-service    | Started OrderServiceApplication in 3.1s
-order-service    | ✅ Resilience4j event listeners registered
-```
-
-### 2. Open a second terminal for logs
+In another terminal, view logs of the `order-service`:
 
 ```bash
-# Follow order-service logs to observe resiliency events
-docker compose logs -f order-service
+docker compose -f code/docker-compose.yml logs -f order-service
 ```
 
-### 3. Run the full demo
+And if you want to see the behavior of the remote service:
 
 ```bash
-chmod +x scripts/*.sh
-./scripts/run-demo.sh
-```
-
-Or run individual scenarios:
-
-```bash
-./scripts/test-circuit-breaker.sh   # Observe CLOSED → OPEN → HALF_OPEN → CLOSED
-./scripts/test-retry.sh             # Watch 3 retry attempts with backoff
-./scripts/test-bulkhead.sh          # Saturate concurrent call limit
+docker compose -f code/docker-compose.yml logs -f product-service
 ```
 
 ---
 
-## Key Endpoints
+## Main Endpoints
 
-### order-service (port 8080)
+### order-service
 
-| Method | URL | Description |
-|--------|-----|-------------|
-| GET | `/orders/products` | List products (resilient call) |
-| POST | `/orders` | Create order `{"productId":"p1","quantity":2}` |
-| GET | `/orders` | List all created orders |
-| GET | `/actuator/health` | Health + circuit breaker state |
+| Method | URL | Usage |
+|--------|-----|-------|
+| GET | `http://localhost:8080/orders/products` | list products using `getAllProducts()` |
+| POST | `http://localhost:8080/orders` | create order using `getProduct(id)` |
+| GET | `http://localhost:8080/orders` | list created orders |
+| GET | `http://localhost:8080/actuator/health` | health status and circuit breaker |
 
-### product-service (port 8081)
 
-| Method | URL | Description |
-|--------|-----|-------------|
-| GET | `/products` | List products |
-| GET | `/products/{id}` | Get product by ID |
-| POST | `/admin/mode/normal` | ✅ Normal responses |
-| POST | `/admin/mode/slow` | ⏱ Add 5s delay (triggers timeout) |
-| POST | `/admin/mode/error` | ❌ Return HTTP 500 (triggers retry/CB) |
-| GET | `/admin/mode` | Show current mode |
+### product-service
 
----
-
-## Observing Resilience4j
-
-The `ResilienceEventLogger` attaches listeners to all Resilience4j components.
-Look for these markers in `docker compose logs -f order-service`:
-
-| Symbol | Pattern | Meaning |
-|--------|---------|---------|
-| `⏱` | TimeLimiter | Call timed out |
-| `🔄` | Retry | Retry attempt |
-| `💀` | Retry | All retries exhausted |
-| `⚡` | Circuit Breaker | State transition or call rejected |
-| `🚫` | Circuit Breaker | Call blocked (OPEN state) |
-| `🚧` | Bulkhead | Semaphore full |
-| `🚦` | Rate Limiter | Rate limit exceeded |
-
-### Circuit Breaker state via Actuator
-
-```bash
-curl -s http://localhost:8080/actuator/health | python3 -m json.tool
-```
-
-Look for `circuitBreakers.productService.state`:
-- `CLOSED` → normal operation
-- `OPEN` → failing fast (no calls going through)
-- `HALF_OPEN` → testing recovery
+| Method | URL | Usage |
+|--------|-----|-------|
+| GET | `http://localhost:8081/products` | list products |
+| GET | `http://localhost:8081/products/{id}` | get product by id |
+| POST | `http://localhost:8081/admin/mode/normal` | set normal mode |
+| POST | `http://localhost:8081/admin/mode/slow` | set slow mode (5s delay) |
+| POST | `http://localhost:8081/admin/mode/error` | set error mode (returns HTTP 500) |
+| GET | `http://localhost:8081/admin/mode` | get current mode |
 
 ---
 
-## Manual Curl Experiments
+## Resilience4j Configuration
 
-### Watch retry in action (single command):
+Main Configuration File:
 
-```bash
-# Set error mode, then make a call
-curl -X POST http://localhost:8081/admin/mode/error
-curl http://localhost:8080/orders/products
-# Watch order-service logs for: 🔄 Retry attempt #1, #2, then 💀
+```text
+code/order-service/src/main/resources/application.yml
 ```
 
-### Trigger circuit breaker:
-
-```bash
-# 12 rapid failing calls will open the circuit
-curl -X POST http://localhost:8081/admin/mode/error
-for i in {1..12}; do curl -s http://localhost:8080/orders/products > /dev/null; done
-
-# Check circuit state
-curl -s http://localhost:8080/actuator/health | python3 -m json.tool | grep -A2 state
-```
-
-### Create orders with degraded service:
-
-```bash
-curl -X POST http://localhost:8080/orders \
-  -H "Content-Type: application/json" \
-  -d '{"productId": "p3", "quantity": 1}'
-
-# Returns order with status "PENDING_PRODUCT_INFO" when product-service is down
-```
-
----
-
-## Configuration Reference
-
-All Resilience4j settings are in `order-service/src/main/resources/application.yml`:
+Important Values:
 
 ```yaml
 resilience4j:
-  timelimiter.instances.productService:
-    timeout-duration: 3s               # Cancel after 3s
+  timelimiter:
+    instances:
+      productService:
+        timeout-duration: 3s
 
-  retry.instances.productService:
-    max-attempts: 3                    # Try 3 times
-    wait-duration: 500ms               # 500ms → 1s → 2s (exponential)
+  retry:
+    retry-aspect-order: 2
+    instances:
+      productService:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
 
-  circuitbreaker.instances.productService:
-    sliding-window-size: 10            # Evaluate last 10 calls
-    failure-rate-threshold: 50         # Open at 50% failure rate
-    wait-duration-in-open-state: 10s   # Stay open for 10s
+  circuitbreaker:
+    circuit-breaker-aspect-order: 1
+    instances:
+      productService:
+        sliding-window-size: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 500ms
+        permitted-number-of-calls-in-half-open-state: 3
 
-  bulkhead.instances.productService:
-    max-concurrent-calls: 5            # Max 5 simultaneous calls
-
-  ratelimiter.instances.productService:
-    limit-for-period: 5                # 5 calls per second
+  bulkhead:
+    instances:
+      productService:
+        max-concurrent-calls: 5
+        max-wait-duration: 100ms
 ```
 
-Modify these values and rebuild to experiment with different thresholds.
+The explicit order:
+
+```text
+CircuitBreaker -> Retry -> HTTP call
+```
+
+allowing to see the retries before the CircuitBreaker registers the final failure.
 
 ---
 
-## Learning Exercises
+## Pattern Tests
 
-1. **Lower the CB threshold**: Change `failure-rate-threshold` to 30% — how many failures does it take to open now?
+Before running the scripts, make sure the containers are up:
 
-2. **Retry storm experiment**: Set `max-attempts` to 10 and observe how it amplifies load on product-service when it's partially down.
+```bash
+docker compose -f code/docker-compose.yml up --build
+```
 
-3. **Add jitter to retry**: Modify `ProductServiceFacade` to add random jitter to backoff — observe how it spreads the load.
+### **Retry**
 
-4. **Implement Redis caching fallback**: Replace the in-memory `lastKnownProducts` cache with a Redis-backed cache that survives restarts.
+```bash
+./code/scripts/test-retry.sh
+```
 
-5. **Observe metrics**: Add the Prometheus micrometer dependency and scrape `/actuator/prometheus` — graph circuit breaker state and call rates.
+Demonstrates:
+
+- 1 user call
+- 3 total attempts to product-service
+- 2 retries visible
+- backoff: 500ms + 1000ms
+- fallback cached at the end
+
+Main logs:
+
+```text
+Retry [productService] attempt #1
+Retry [productService] attempt #2
+Retry [productService] exhausted all 3 attempts
+```
+
+### **CircuitBreaker**
+
+```bash
+./code/scripts/test-circuit-breaker.sh
+```
+
+Demonstrates:
+
+```text
+CLOSED -> OPEN -> HALF_OPEN -> CLOSED
+```
+
+Main logs:
+
+```text
+CircuitBreaker [productService]: CLOSED -> OPEN
+CircuitBreaker [productService] OPEN - call rejected immediately
+CircuitBreaker [productService]: OPEN -> HALF_OPEN
+CircuitBreaker [productService]: HALF_OPEN -> CLOSED
+```
+
+### **Bulkhead** + **TimeLimiter**
+
+```bash
+./code/scripts/test-bulkhead.sh
+```
+
+Demonstrates:
+
+- 10 concurrent requests
+- 5 are admitted by bulkhead
+- 5 are rejected quickly by bulkhead
+- the 5 admitted finish in timeout because product-service takes 5s
+
+Main logs:
+
+```text
+BULKHEAD FULL: Too many concurrent calls to product-service (max 5)
+TIMEOUT: product-service call for id=p1 exceeded 3-second deadline
+```
+
+### **TimeLimiter**
+
+```bash
+./code/scripts/test-timeout.sh
+```
+
+Demonstrates:
+
+- product-service lasts 5s
+- order-service cuts the call at 3s
+- its created an order with status PENDING_PRODUCT_INFO
+
+
+Main logs:
+
+```text
+TIMEOUT: product-service call for id=p1 exceeded 3-second deadline
+Order created: ..., status=PENDING_PRODUCT_INFO
+```
+
+
+### **Fallback**
+
+The fallback is used in all the above patterns, either as a final safety net after retries and circuit breaker, or as a quick response when bulkhead is full or time limit is exceeded.
+
+Examples of fallback usage:
+
+| Method | Fallback |
+|--------|----------|
+| `getAllProducts()` | returns cached products |
+| `getProduct(id)` per timeout | returns `ProductDTO.unavailable(id)` |
+| `getProduct(id)` per full bulkhead | returns `ProductDTO.unavailable(id)` |
+| `createOrder()` with unavailable product | creates order `PENDING_PRODUCT_INFO` |
+
+That is why sometimes the user receives HTTP 200 even though there are failures internally: the app is degrading safely (Graceful Degradation).
+
+---
+
+## Module Documentation
+
+```text
+slides/M7-Resiliency.md
+```
+
+---
+
+## Troubleshooting
+
+### Is Docker running?
+
+Rebuild and restart the containers:
+
+```bash
+docker compose -f code/docker-compose.yml down -v
+docker compose -f code/docker-compose.yml up --build
+```
+
+### Retry doesn't appear
+
+Check:
+
+- `product-service` is in `error` mode.
+- `order-service` was rebuilt.
+- the CircuitBreaker was not already `OPEN`.
+- these properties exist:
+
+```yaml
+circuit-breaker-aspect-order: 1
+retry-aspect-order: 2
+```
+
+### Bulkhead doesn't appear
+
+Check:
+
+- `max-concurrent-calls: 5`.
+- `test-bulkhead.sh` sends `10` requests.
+- `POST /orders` is used, not `GET /orders/products`.
+
+### CircuitBreaker doesn't close
+
+Check:
+
+- `product-service` turns back to `normal`.
+- you wait more than `500ms`.
+- you make 3 healthy calls in `HALF_OPEN`.
+
+---
+
+## Future Improvements
+
+- Use of Redis for shared state (circuit breaker, fallback cache) in a real distributed environment, instead of local cache (may store stale data) :
+
+```yaml
+circuitbreaker:
+  instances:
+    productService:
+      sliding-window-size: 5
+      failure-rate-threshold: 50
+      wait-duration-in-open-state: 500ms
+      permitted-number-of-calls-in-half-open-state: 3
+      record-exceptions:
+        - java.io.IOException
+      ignore-exceptions:
+        - com.example.order.exceptions.ProductUnavailableException
+      event-consumer-buffer-size: 10 # buffer for resilience events before processing
+      shared-state:
+        enabled: true
+        redis:
+          host: redis 
+          port: 6379 # Redis connection for shared state across multiple order-service instances
+```
+
+- Use of Jitter (random variation) in backoff to avoid thundering herd problem, so **wait_time = delay_base × 2^n + random(0, 1000ms)** :
+
+```yaml
+enable-jitter: true
+jitter-range: 1000ms # adds up to 1s random delay to each retry
+```
 
 ---
 
 ## References
 
-- [Resilience4j Documentation](https://resilience4j.readme.io/docs/getting-started)
-- [Spring Boot Resilience4j](https://resilience4j.readme.io/docs/getting-started-3)
-- *Release It!* — Michael Nygard (2018) — Chapter 5: Stability Patterns
-- *Microservices Patterns* — Chris Richardson (2018) — Chapter 3
-- [learn-microservices M7](https://github.com/nbicocchi/learn-microservices/tree/main/modules/resiliency)
+- Resilience4j Documentation: https://resilience4j.readme.io/docs
+- Spring Boot Resilience4j Starter: https://docs.spring.io/spring-boot/docs/current/reference/htmlsingle/#actuator-resilience4j
+- Nibcocchi/learn-microservices: https://github.com/nbicocchi/learn-microservices/tree/main/modules/resiliency/slides

@@ -14,7 +14,7 @@
     <groupId>com.example</groupId>
     <artifactId>order-service</artifactId>
     <version>1.0.0</version>
-    <n>order-service</n>
+    <name>order-service</name>
 
     <properties>
         <java.version>21</java.version>
